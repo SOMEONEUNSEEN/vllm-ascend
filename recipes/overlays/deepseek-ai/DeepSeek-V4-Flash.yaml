@@ -436,8 +436,8 @@ presets:
             engine_id: '0'
             kv_connector_extra_config:
               connectors: null
-              prefill: { dp_size: 4, tp_size: 4 }
-              decode: { dp_size: 16, tp_size: 1 }
+              prefill: { dp_size: '{prefill_dp_size}', tp_size: '{prefill_tp_size}' }
+              decode: { dp_size: '{decode_dp_size}', tp_size: '{decode_tp_size}' }
       decode:
         nodes: 1
         parallelism: dep
@@ -478,8 +478,8 @@ presets:
             engine_id: '1'
             kv_connector_extra_config:
               connectors: null
-              prefill: { dp_size: 4, tp_size: 4 }
-              decode: { dp_size: 16, tp_size: 1 }
+              prefill: { dp_size: '{prefill_dp_size}', tp_size: '{prefill_tp_size}' }
+              decode: { dp_size: '{decode_dp_size}', tp_size: '{decode_tp_size}' }
     runbook: |
       ## Topology
 

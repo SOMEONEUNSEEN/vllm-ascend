@@ -128,13 +128,13 @@ presets:
             kv_connector_extra_config:
               use_ascend_direct: true
               prefill:
-                dp_size: 1
-                pp_size: 4
-                tp_size: 8
+                dp_size: '{prefill_dp_size}'
+                pp_size: '{prefill_pp_size}'
+                tp_size: '{prefill_tp_size}'
                 pp_layer_partition: 20,20,20,18
               decode:
-                dp_size: 16
-                tp_size: 2
+                dp_size: '{decode_dp_size}'
+                tp_size: '{decode_tp_size}'
       decode:
         nodes: 4
         parallelism: dep
@@ -165,10 +165,10 @@ presets:
             kv_connector_extra_config:
               use_ascend_direct: true
               prefill:
-                dp_size: 1
-                pp_size: 4
-                tp_size: 8
+                dp_size: '{prefill_dp_size}'
+                pp_size: '{prefill_pp_size}'
+                tp_size: '{prefill_tp_size}'
                 pp_layer_partition: 20,20,20,18
               decode:
-                dp_size: 16
-                tp_size: 2
+                dp_size: '{decode_dp_size}'
+                tp_size: '{decode_tp_size}'
