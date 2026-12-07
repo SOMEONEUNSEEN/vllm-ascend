@@ -478,7 +478,9 @@ presets:
     variants: [default]
     default: true
     router_port: 1999
-    description: Direct Mooncake V2 KV transfer between two eight-NPU nodes.
+    description: >-
+      Direct Mooncake V2 KV transfer. Defaults to one eight-NPU host per
+      role. A second Decode host expands Decode to DP16/TP1/EP16.
     select:
       pd_router: ascend
       pd_connector: mooncake_ascend
@@ -508,7 +510,7 @@ presets:
         pp: 1
         args:
           - '--host'
-          - $PREFILL_NODE_1
+          - '{pd_node_host}'
           - '--max-num-batched-tokens'
           - '8192'
           - '--max-num-seqs'
@@ -531,13 +533,14 @@ presets:
             kv_connector_extra_config: null
       decode:
         nodes: 1
+        allowed_nodes: [1, 2]
         parallelism: dep
         data_parallel_lb: external
         tp: 1
         pp: 1
         args:
           - '--host'
-          - $DECODE_NODE_1
+          - '{pd_node_host}'
           - '--max-num-batched-tokens'
           - '384'
           - '--max-num-seqs'
@@ -561,15 +564,36 @@ presets:
             kv_port: 27010
             kv_connector_extra_config: null
     source:
-      label: v0.34 RC 950DT 1P1D tutorial
+      label: v0.34 RC 950DT PD tutorial
       href: https://github.com/vllm-project/vllm-ascend/blob/c8832bffa5e3276067f00523c68520e3468e1a8e/docs/source/tutorials/models/DeepSeek-V4.1-Flash.md#L347-L776
       revision: c8832bffa5e3276067f00523c68520e3468e1a8e
-    runbook: >-
-      The native vLLM supervisor starts eight HTTP endpoints per role on
-      ports 7100–7107. The separate DP groups each use RPC port 12321.
-      Prefill and Decode start KV transfer at ports 26010 and 27010,
-      respectively. Check every worker's /health endpoint before starting the
-      Ascend proxy. Add `--workers 4` to the generated proxy command.
+    runbook: |
+      ## Topology
+
+      Prefill uses one eight-NPU host at DP8/TP1/EP8. The default 1P1D
+      layout uses the same parallelism on the Decode host. With two Decode
+      hosts, Decode uses global DP16/TP1/EP16 with eight local ranks per host.
+
+      ## Launch
+
+      The native vLLM supervisor starts HTTP endpoints on ports 7100–7107
+      on every host. For 1P2D, set `DECODE_NODE_2` to the second Decode
+      host's service IP. Each Decode host binds HTTP to its own IP. Both
+      Decode hosts use `DECODE_NODE_1` as the DP coordinator, with starting
+      ranks 0 and 8. The Prefill and Decode groups each use RPC port 12321.
+      Their KV transfer base ports are 26010 and 27010, respectively.
+
+      For 1P2D, verify multi-node communication and start both Decode hosts
+      before waiting for readiness. Check every worker's `/health` endpoint
+      before starting the Ascend proxy. Add `--workers 4` to the generated
+      proxy command. For 1P2D the proxy registers 16 Decode endpoints.
+
+      ## Validation
+
+      The [950DT wide expert-parallel Decode tutorial](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#950dt-decode-with-wide-expert-parallelism)
+      describes 1P2D with per-rank launch scripts. The native DP supervisor
+      commands generated here for 1P2D are a trial pending NPU startup,
+      routing, and KV transfer validation.
 guide_sections:
   ascend: |
     ## Ascend A3 and 950DT 1P1D
