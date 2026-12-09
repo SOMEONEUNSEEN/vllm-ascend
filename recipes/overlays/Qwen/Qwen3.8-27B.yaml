@@ -9,6 +9,7 @@ variants:
     supported_hardware:
       - ascend_950pr
       - ascend_910b
+      - ascend_910c
     # TP2 on Atlas 800I A2 (the layout verified in the vLLM Ascend tutorial);
     # 950PR keeps the single-NPU auto fit.
     tp:
@@ -79,6 +80,50 @@ presets:
       href: https://docs.vllm.ai/projects/ascend/zh-cn/main/tutorials/models/Qwen3.8-27B.html
     select:
       frontend: python
+  ascend_a3_layerwise_memcache_single:
+    label: A3 · Layerwise Memcache TP2
+    hardware: ascend_910c
+    strategy: single_node_tp
+    variants: [ascend_w8a8]
+    tp: 2
+    source:
+      label: Qwen3.8-27B A3 Memcache alignment
+      href: https://github.com/vllm-project/vllm-ascend/blob/9eccfbff0ccf74c20db677123dc02bcd797a864b/tests/SIT/cases/features/kv_pool/test_qwen38_27B_w8a8_a3.py#L68-L102
+    select:
+      kv_offload: ascend_store_memcache
+      frontend: python
+      features: {spec_decoding: false, encoder_parallel: false}
+    single_engine_pool:
+      setup_url: https://docs.vllm.ai/projects/ascend/en/latest/user_guide/feature_guide/kv_cache_pool_ascend_store.html#scenario-2-memcache-backend
+      extra_config: {lookup_rpc_port: '1', use_layerwise: true}
+      memcache_storage: dram
+    env:
+      MMC_LOCAL_CONFIG_PATH: ${MMC_LOCAL_CONFIG_PATH}
+      VLLM_USE_V2_MODEL_RUNNER: '1'
+      VLLM_WORKER_MULTIPROC_METHOD: spawn
+      HCCL_BUFFSIZE: '1024'
+      PYTHONHASHSEED: '0'
+    remove_args: [--additional-config]
+    args:
+      - --dtype
+      - bfloat16
+      - --distributed-executor-backend
+      - mp
+      - --max-model-len
+      - '65796'
+      - --max-num-seqs
+      - '32'
+      - --max-num-batched-tokens
+      - '4096'
+      - --gpu-memory-utilization
+      - '0.9'
+      - --enable-prefix-caching
+      - --mamba-cache-mode
+      - align
+      - --async-scheduling
+      - --enable-chunked-prefill
+      - --seed
+      - '1024'
 features:
   spec_decoding:
     modes:
@@ -95,6 +140,7 @@ meta:
   hardware:
     ascend_950pr: verified
     ascend_910b: verified
+    ascend_910c: supported
 guide_sections:
   ascend: |
     ### Huawei Ascend 950PR-w8a8 (vLLM Ascend)
