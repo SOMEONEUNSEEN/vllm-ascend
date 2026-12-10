@@ -932,6 +932,9 @@ presets:
         host_prep: |
           mkdir -p "${MEMCACHE_CONFIG_DIR}"
           test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
+        reuse_host_prep: |
+          test -d "${MEMCACHE_CONFIG_DIR}" || { echo "Missing existing configuration directory" >&2; exit 1; }
+          test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
         shm_size: 128g
         volumes:
           - /usr/local/Ascend/driver/tools/hccn_tool:/usr/local/Ascend/driver/tools/hccn_tool
@@ -943,6 +946,7 @@ presets:
       pool_config:
         - id: meta
           label: mmc-meta.conf
+          memcache_template: mmc-meta.conf
           roles: [prefill]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
           note: >-
@@ -956,6 +960,7 @@ presets:
             ock.mmc.evict_threshold_low = 60
         - id: local
           label: mmc-local.conf
+          memcache_template: mmc-local.conf
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
           note: >-
             The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
@@ -1116,6 +1121,10 @@ presets:
           mkdir -p "${MEMCACHE_CONFIG_DIR}"
           test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
           test -b "${SSD_DEVICE_PATH_2}" || { echo "SSD_DEVICE_PATH_2 is not a block device" >&2; exit 1; }
+        reuse_host_prep: |
+          test -d "${MEMCACHE_CONFIG_DIR}" || { echo "Missing existing configuration directory" >&2; exit 1; }
+          test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
+          test -b "${SSD_DEVICE_PATH_2}" || { echo "SSD_DEVICE_PATH_2 is not a block device" >&2; exit 1; }
         shm_size: 128g
         volumes:
           - /usr/local/Ascend/driver/tools/hccn_tool:/usr/local/Ascend/driver/tools/hccn_tool
@@ -1128,6 +1137,7 @@ presets:
       pool_config:
         - id: meta
           label: mmc-meta.conf
+          memcache_template: mmc-meta.conf
           roles: [prefill]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
           note: >-
@@ -1141,6 +1151,7 @@ presets:
             ock.mmc.evict_threshold_low = 60
         - id: local
           label: mmc-local.conf
+          memcache_template: mmc-local.conf
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
           note: >-
             The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
@@ -1296,6 +1307,9 @@ presets:
         host_prep: |
           mkdir -p "${MEMCACHE_CONFIG_DIR}"
           test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
+        reuse_host_prep: |
+          test -d "${MEMCACHE_CONFIG_DIR}" || { echo "Missing existing configuration directory" >&2; exit 1; }
+          test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
         shm_size: 500g
         volumes:
           - /usr/local/Ascend/driver:/usr/local/Ascend/driver
@@ -1317,6 +1331,7 @@ presets:
       pool_config:
         - id: meta
           label: mmc-meta.conf
+          memcache_template: mmc-meta.conf
           roles: [prefill]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
           note: >-
@@ -1331,6 +1346,7 @@ presets:
             ock.mmc.evict_threshold_low = 60
         - id: local-prefill
           label: mmc-local-p.conf
+          memcache_template: mmc-local.conf
           roles: [prefill]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local-p.conf
           note: >-
@@ -1351,6 +1367,7 @@ presets:
             ubsio.standalone.force_new_disk = false
         - id: local-decode
           label: mmc-local-d.conf
+          memcache_template: mmc-local.conf
           roles: [decode]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local-d.conf
           note: >-
