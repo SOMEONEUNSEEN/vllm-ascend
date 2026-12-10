@@ -925,6 +925,64 @@ presets:
     router_port: 25570
     pd_launch:
       setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling
+      container:
+        note: >-
+          Memcache maps the SSD device into the container and mounts the configuration directory at the same path.
+          Set MEMCACHE_CONFIG_DIR and SSD_DEVICE_PATH in the host shell before docker run.
+        host_prep: |
+          mkdir -p "${MEMCACHE_CONFIG_DIR}"
+          test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
+        shm_size: 128g
+        volumes:
+          - /usr/local/Ascend/driver/tools/hccn_tool:/usr/local/Ascend/driver/tools/hccn_tool
+          - /etc/hccn.conf:/etc/hccn.conf:ro
+          - ${MEMCACHE_CONFIG_DIR}:${MEMCACHE_CONFIG_DIR}
+        devices:
+          - ${SSD_DEVICE_PATH}:${SSD_DEVICE_PATH}
+        passthrough_env: [MEMCACHE_CONFIG_DIR, SSD_DEVICE_PATH]
+      pool_config:
+        - id: meta
+          label: mmc-meta.conf
+          roles: [prefill]
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
+          note: >-
+            MetaService reads this file on the Prefill host. Keep these endpoints identical in every LocalService file.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_P}:5000
+            ock.mmc.meta_service.config_store_url = tcp://${HOST_P}:6000
+            ock.mmc.meta_service.metrics_url = http://${HOST_P}:8000
+            ock.mmc.log_level = info
+            ock.mmc.evict_threshold_high = 70
+            ock.mmc.evict_threshold_low = 60
+        - id: local
+          label: mmc-local.conf
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
+          note: >-
+            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
+            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_P}:5000
+            ock.mmc.local_service.config_store_url = tcp://${HOST_P}:6000
+            ock.mmc.log_level = info
+            ock.mmc.local_service.world_size = 256
+            ock.mmc.local_service.protocol = device_rdma
+            ock.mmc.local_service.dram.size = 10GB
+            ock.mmc.local_service.max.dram.size = 1024GB
+            ock.mmc.local_service.storage.enabled = true
+            ubsio.disk.path = ${SSD_DEVICE_PATH}
+            ubsio.mem.size_in_gb = 10
+            ubsio.standalone.device_count = 8
+            ubsio.standalone.force_new_disk = false
+      pool_service:
+        - id: metaservice
+          label: MetaService
+          host: p
+          description: Memcache metadata and configuration service. Start it on the Prefill host and wait for its ports before the workers.
+          command: |-
+            export LD_LIBRARY_PATH="$(python -c 'import importlib.util as u; print(":".join(next(iter(u.find_spec(n).submodule_search_locations)) + "/lib" for n in ("memfabric_hybrid", "memcache_hybrid")))'):${LD_LIBRARY_PATH:-}"
+            export PYTHONHASHSEED=0
+            export MMC_META_CONFIG_PATH="${MEMCACHE_CONFIG_DIR}/mmc-meta.conf"
+            python -c "from memcache_hybrid import MetaService; MetaService.main()"
       hosts: [p, d]
       proxy: {host: p}
       stages:
@@ -1050,6 +1108,66 @@ presets:
     router_port: 25570
     pd_launch:
       setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling
+      container:
+        note: >-
+          Memcache maps both SSD devices into the container and mounts the configuration directory at the same path.
+          Set MEMCACHE_CONFIG_DIR, SSD_DEVICE_PATH and SSD_DEVICE_PATH_2 in the host shell before docker run.
+        host_prep: |
+          mkdir -p "${MEMCACHE_CONFIG_DIR}"
+          test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
+          test -b "${SSD_DEVICE_PATH_2}" || { echo "SSD_DEVICE_PATH_2 is not a block device" >&2; exit 1; }
+        shm_size: 128g
+        volumes:
+          - /usr/local/Ascend/driver/tools/hccn_tool:/usr/local/Ascend/driver/tools/hccn_tool
+          - /etc/hccn.conf:/etc/hccn.conf:ro
+          - ${MEMCACHE_CONFIG_DIR}:${MEMCACHE_CONFIG_DIR}
+        devices:
+          - ${SSD_DEVICE_PATH}:${SSD_DEVICE_PATH}
+          - ${SSD_DEVICE_PATH_2}:${SSD_DEVICE_PATH_2}
+        passthrough_env: [MEMCACHE_CONFIG_DIR, SSD_DEVICE_PATH, SSD_DEVICE_PATH_2]
+      pool_config:
+        - id: meta
+          label: mmc-meta.conf
+          roles: [prefill]
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
+          note: >-
+            MetaService reads this file on the Prefill host. Keep these endpoints identical in every LocalService file.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_PD0}:15000
+            ock.mmc.meta_service.config_store_url = tcp://${HOST_PD0}:16000
+            ock.mmc.meta_service.metrics_url = http://${HOST_PD0}:18000
+            ock.mmc.log_level = info
+            ock.mmc.evict_threshold_high = 70
+            ock.mmc.evict_threshold_low = 60
+        - id: local
+          label: mmc-local.conf
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
+          note: >-
+            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
+            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_PD0}:15000
+            ock.mmc.local_service.config_store_url = tcp://${HOST_PD0}:16000
+            ock.mmc.log_level = info
+            ock.mmc.local_service.world_size = 256
+            ock.mmc.local_service.protocol = device_sdma
+            ock.mmc.local_service.dram.size = 10GB
+            ock.mmc.local_service.max.dram.size = 1024GB
+            ock.mmc.local_service.storage.enabled = true
+            ubsio.disk.path = ${SSD_DEVICE_PATH}:${SSD_DEVICE_PATH_2}
+            ubsio.mem.size_in_gb = 10
+            ubsio.standalone.device_count = 16
+            ubsio.standalone.force_new_disk = false
+      pool_service:
+        - id: metaservice
+          label: MetaService
+          host: pd0
+          description: Memcache metadata and configuration service. Start it on the Prefill host and wait for its ports before the workers.
+          command: |-
+            export LD_LIBRARY_PATH="$(python -c 'import importlib.util as u; print(":".join(next(iter(u.find_spec(n).submodule_search_locations)) + "/lib" for n in ("memfabric_hybrid", "memcache_hybrid")))'):${LD_LIBRARY_PATH:-}"
+            export PYTHONHASHSEED=0
+            export MMC_META_CONFIG_PATH="${MEMCACHE_CONFIG_DIR}/mmc-meta.conf"
+            python -c "from memcache_hybrid import MetaService; MetaService.main()"
       hosts: [pd0]
       proxy: {host: pd0}
       stages:
@@ -1171,6 +1289,96 @@ presets:
     router_port: 8249
     pd_launch:
       setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling
+      container:
+        note: >-
+          Memcache maps the SSD device into the container and mounts the configuration directory at the same path.
+          Set MEMCACHE_CONFIG_DIR and SSD_DEVICE_PATH in the host shell before docker run.
+        host_prep: |
+          mkdir -p "${MEMCACHE_CONFIG_DIR}"
+          test -b "${SSD_DEVICE_PATH}" || { echo "SSD_DEVICE_PATH is not a block device" >&2; exit 1; }
+        shm_size: 500g
+        volumes:
+          - /usr/local/Ascend/driver:/usr/local/Ascend/driver
+          - /usr/local/Ascend/firmware:/usr/local/Ascend/firmware
+          - /root/host:/root/host
+          - /usr/local/sbin:/usr/local/sbin
+          - /var/log/npu:/usr/slog
+          - /etc/hixlep:/etc/hixlep
+          - /etc/hccn.conf:/etc/hccn.conf:ro
+          - /usr/bin/urma_admin:/usr/bin/urma_admin:ro
+          - /lib/route.conf:/lib/route.conf
+          - /etc/hccl_rootinfo.json:/etc/hccl_rootinfo.json:ro
+          - ${MEMCACHE_CONFIG_DIR}:${MEMCACHE_CONFIG_DIR}
+        devices:
+          - ${SSD_DEVICE_PATH}:${SSD_DEVICE_PATH}
+          - /dev/ummu:/dev/ummu
+          - /dev/uburma:/dev/uburma
+        passthrough_env: [MEMCACHE_CONFIG_DIR, SSD_DEVICE_PATH]
+      pool_config:
+        - id: meta
+          label: mmc-meta.conf
+          roles: [prefill]
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
+          note: >-
+            MetaService reads this file on the Prefill host. Keep these endpoints identical in every LocalService file.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_PD0}:25250
+            ock.mmc.meta_service.config_store_url = tcp://${HOST_PD0}:25251
+            ock.mmc.meta_service.metrics_url = http://${HOST_PD0}:25252
+            ock.mmc.log_level = info
+            ock.mmc.log_output_target = screen
+            ock.mmc.evict_threshold_high = 70
+            ock.mmc.evict_threshold_low = 60
+        - id: local-prefill
+          label: mmc-local-p.conf
+          roles: [prefill]
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-local-p.conf
+          note: >-
+            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
+            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_PD0}:25250
+            ock.mmc.local_service.config_store_url = tcp://${HOST_PD0}:25251
+            ock.mmc.log_level = info
+            ock.mmc.local_service.world_size = 256
+            ock.mmc.local_service.protocol = device_urma
+            ock.mmc.local_service.dram.size = 10GB
+            ock.mmc.local_service.max.dram.size = 1024GB
+            ock.mmc.local_service.storage.enabled = true
+            ubsio.disk.path = ${SSD_DEVICE_PATH}
+            ubsio.mem.size_in_gb = 10
+            ubsio.standalone.device_count = 8
+            ubsio.standalone.force_new_disk = false
+        - id: local-decode
+          label: mmc-local-d.conf
+          roles: [decode]
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-local-d.conf
+          note: >-
+            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
+            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+          text: |
+            ock.mmc.meta_service_url = tcp://${HOST_PD0}:25250
+            ock.mmc.local_service.config_store_url = tcp://${HOST_PD0}:25251
+            ock.mmc.log_level = info
+            ock.mmc.local_service.world_size = 256
+            ock.mmc.local_service.protocol = device_urma
+            ock.mmc.local_service.dram.size = 10GB
+            ock.mmc.local_service.max.dram.size = 1024GB
+            ock.mmc.local_service.storage.enabled = true
+            ubsio.disk.path = ${SSD_DEVICE_PATH}
+            ubsio.mem.size_in_gb = 10
+            ubsio.standalone.device_count = 8
+            ubsio.standalone.force_new_disk = false
+      pool_service:
+        - id: metaservice
+          label: MetaService
+          host: pd0
+          description: Memcache metadata and configuration service. Start it on the Prefill host and wait for its ports before the workers.
+          command: |-
+            export LD_LIBRARY_PATH="$(python -c 'import importlib.util as u; print(":".join(next(iter(u.find_spec(n).submodule_search_locations)) + "/lib" for n in ("memfabric_hybrid", "memcache_hybrid")))'):${LD_LIBRARY_PATH:-}"
+            export PYTHONHASHSEED=0
+            export MMC_META_CONFIG_PATH="${MEMCACHE_CONFIG_DIR}/mmc-meta.conf"
+            python -c "from memcache_hybrid import MetaService; MetaService.main()"
       hosts: [pd0]
       proxy: {host: pd0, args: [--workers, '1']}
       stages:

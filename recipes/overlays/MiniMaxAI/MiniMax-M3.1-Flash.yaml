@@ -710,6 +710,55 @@ presets:
     router_port: 19080
     pd_launch:
       setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/MiniMax-M3.1-Flash.html#541-prerequisites
+      container:
+        note: >-
+          Pooling adds mounts to the model container. Create the local SSD directory on the
+          host first; each host keeps its own offload copy.
+        host_prep: mkdir -p "${MOONCAKE_SSD_DIR}"
+        shm_size: 100g
+        volumes:
+          - /usr/local/Ascend/firmware:/usr/local/Ascend/firmware:ro
+          - /usr/local/sbin:/usr/local/sbin:ro
+          - /etc/hccn.conf:/etc/hccn.conf:ro
+          - ${MODEL_DIR}:/models/MiniMax-M3.1-Flash-W8A8:ro
+          - ${WORK_DIR}:/workspace
+          - ${MOONCAKE_SSD_DIR}:/nvme/mooncake_offload
+      pool_service:
+        - id: master
+          label: Mooncake Master
+          host: p
+          description: Metadata coordinator of the KV pool. One per pool, started before the workers.
+          command: |-
+            mooncake_master \
+              --port 50088 \
+              --eviction_high_watermark_ratio 0.5 \
+              --eviction_ratio 0.1 \
+              --default_kv_lease_ttl 11000 \
+              --enable_offload=true \
+              --offload_on_evict=true \
+              --offload_force_evict=false \
+              --client_ttl=120
+      pool_config:
+        - id: mooncake
+          label: mooncake.json
+          path: $MOONCAKE_CONFIG_PATH
+          default: /etc/mooncake/mooncake.json
+          note: >-
+            The same file serves Prefill and both Decode hosts, whose worker steps read it at
+            this default path.
+          content:
+            {
+              "metadata_server": "P2PHANDSHAKE",
+              "protocol": "ascend",
+              "device_name": "",
+              "master_server_address": "${HOST_P}:50088",
+              "global_segment_size": "4GB",
+              "preferred_segment": false,
+              "prefer_alloc_in_same_node": true,
+              "enable_ssd_offload": true,
+              "ssd_offload_path": "/nvme/mooncake_offload",
+              "tenant_id": "default"
+            }
       hosts: [p, d1, d2]
       model_path: /models/MiniMax-M3.1-Flash-W8A8
       proxy: {host: p}
@@ -865,6 +914,80 @@ presets:
     router_port: 19080
     pd_launch:
       setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/MiniMax-M3.1-Flash.html#541-prerequisites
+      container:
+        note: >-
+          Pooling adds mounts to the model container. Create the local SSD directory on the
+          host first; each host keeps its own offload copy.
+        host_prep: mkdir -p "${MOONCAKE_SSD_DIR}"
+        shm_size: 100g
+        ipc: host
+        volumes:
+          - /usr/local/Ascend/firmware:/usr/local/Ascend/firmware:ro
+          - /usr/local/sbin:/usr/local/sbin:ro
+          - /etc/hccn.conf:/etc/hccn.conf:ro
+          - /etc/hixlep:/etc/hixlep:ro
+          - /etc/hccl_rootinfo.json:/etc/hccl_rootinfo.json:ro
+          - ${MODEL_DIR}:/models/MiniMax-M3.1-Flash-W8A8-MXFP8:ro
+          - ${WORK_DIR}:/workspace
+          - ${MOONCAKE_SSD_DIR}:/data/mooncake_offload
+      pool_service:
+        - id: master
+          label: Mooncake Master
+          host: p
+          description: Metadata coordinator of the KV pool. One per pool, started before the workers.
+          command: |-
+            mooncake_master \
+              --port 50088 \
+              --eviction_high_watermark_ratio 0.5 \
+              --eviction_ratio 0.1 \
+              --default_kv_lease_ttl 11000 \
+              --enable_offload=true \
+              --offload_on_evict=true \
+              --offload_force_evict=false \
+              --client_ttl=120
+      pool_config:
+        - id: mooncake-prefill
+          label: Prefill mooncake.json
+          roles: [prefill]
+          path: $MOONCAKE_CONFIG_PATH
+          default: /etc/mooncake/mooncake.json
+          note: >-
+            Prefill keeps preferred_segment false. Its worker step reads the file at this
+            default path.
+          content:
+            {
+              "metadata_server": "P2PHANDSHAKE",
+              "protocol": "ascend",
+              "device_name": "",
+              "master_server_address": "${HOST_P}:50088",
+              "global_segment_size": "64GB",
+              "preferred_segment": false,
+              "prefer_alloc_in_same_node": true,
+              "enable_ssd_offload": true,
+              "ssd_offload_path": "/data/mooncake_offload",
+              "tenant_id": "default"
+            }
+        - id: mooncake-decode
+          label: Decode mooncake.json
+          roles: [decode]
+          path: $MOONCAKE_CONFIG_PATH
+          default: /etc/mooncake/mooncake.json
+          note: >-
+            Both Decode hosts prefer their own segment. Their worker steps read the file at
+            this default path.
+          content:
+            {
+              "metadata_server": "P2PHANDSHAKE",
+              "protocol": "ascend",
+              "device_name": "",
+              "master_server_address": "${HOST_P}:50088",
+              "global_segment_size": "SEGMENT",
+              "preferred_segment": true,
+              "prefer_alloc_in_same_node": true,
+              "enable_ssd_offload": true,
+              "ssd_offload_path": "/data/mooncake_offload",
+              "tenant_id": "default"
+            }
       hosts: [p, d1, d2]
       model_path: /models/MiniMax-M3.1-Flash-W8A8-MXFP8
       proxy: {host: p, args: [--max-retries, '0', --workers, '4']}
