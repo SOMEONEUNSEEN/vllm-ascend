@@ -764,7 +764,7 @@ presets:
       proxy: {host: p}
       stages:
         - start: [d1r0, d1r1, d1r2, d1r3]
-          wait: {instance: d1r0, log_contains: Started DP Coordinator process}
+          wait: {process: d1r0, log_contains: Started DP Coordinator process}
         - start: [d2r0, d2r1, d2r2, d2r3]
           wait: {http_ready: [d1r0, d1r1, d1r2, d1r3, d2r0, d2r1, d2r2, d2r3]}
         - start: [p]
@@ -825,7 +825,7 @@ presets:
         tp: 4
         pp: 4
         nodes: 1
-        instances:
+        processes:
           - {id: p, host: p, devices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], dp_start: 0, local_dp: 1, http_port: 19100,
             kv_port: 24000, lookup_id: 37000}
         args:
@@ -856,7 +856,7 @@ presets:
         tp: 4
         pp: 1
         nodes: 2
-        instances:
+        processes:
           - {id: d1r0, host: d1, devices: [0, 1, 2, 3], dp_start: 0, local_dp: 1, http_port: 19200, kv_port: 25000, lookup_id: 37100}
           - {id: d1r1, host: d1, devices: [4, 5, 6, 7], dp_start: 1, local_dp: 1, http_port: 19201, kv_port: 25032, lookup_id: 37101}
           - {id: d1r2, host: d1, devices: [8, 9, 10, 11], dp_start: 2, local_dp: 1, http_port: 19202, kv_port: 25064, lookup_id: 37102}
@@ -1057,7 +1057,7 @@ presets:
         tp: 4
         pp: 2
         nodes: 1
-        instances:
+        processes:
           - {id: p, host: p, devices: [0, 1, 2, 3, 4, 5, 6, 7], dp_start: 0, local_dp: 1, http_port: 31050, kv_port: 30000,
             lookup_id: 37000}
         args:
@@ -1085,7 +1085,7 @@ presets:
         tp: 4
         pp: 1
         nodes: 2
-        instances:
+        processes:
           - {id: d1, host: d1, devices: [0, 1, 2, 3, 4, 5, 6, 7], dp_start: 0, local_dp: 2, http_port: 31060, kv_port: 26900,
             lookup_id: 37100}
           - {id: d2, host: d2, devices: [0, 1, 2, 3, 4, 5, 6, 7], dp_start: 2, local_dp: 2, http_port: 31060, kv_port: 26900,

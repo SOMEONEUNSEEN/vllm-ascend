@@ -655,7 +655,7 @@ presets:
         pp: 1
         parallelism: dep
         rank_arg: rank
-        instances:
+        processes:
           - {id: p0, host: p, devices: [0], dp_start: 0, local_dp: 1, http_port: 7100}
           - {id: p1, host: p, devices: [1], dp_start: 1, local_dp: 1, http_port: 7101}
           - {id: p2, host: p, devices: [2], dp_start: 2, local_dp: 1, http_port: 7102}
@@ -693,7 +693,7 @@ presets:
         pp: 1
         parallelism: dep
         rank_arg: rank
-        instances:
+        processes:
           - {id: d0, host: d, devices: [0], dp_start: 0, local_dp: 1, http_port: 7100}
           - {id: d1, host: d, devices: [1], dp_start: 1, local_dp: 1, http_port: 7101}
           - {id: d2, host: d, devices: [2], dp_start: 2, local_dp: 1, http_port: 7102}
@@ -1031,7 +1031,7 @@ presets:
         pp: 1
         pcp: 4
         rank_arg: rank
-        instances:
+        processes:
           - {id: p0, host: p, devices: [0, 1, 2, 3], dp_start: 0, local_dp: 1, http_port: 7100}
           - {id: p1, host: p, devices: [4, 5, 6, 7], dp_start: 1, local_dp: 1, http_port: 7101}
           - {id: p2, host: p, devices: [8, 9, 10, 11], dp_start: 2, local_dp: 1, http_port: 7102}
@@ -1060,7 +1060,7 @@ presets:
         pp: 1
         pcp: 1
         rank_arg: rank
-        instances:
+        processes:
           - {id: d0, host: d, devices: [0], dp_start: 0, local_dp: 1, http_port: 7100}
           - {id: d1, host: d, devices: [1], dp_start: 1, local_dp: 1, http_port: 7101}
           - {id: d2, host: d, devices: [2], dp_start: 2, local_dp: 1, http_port: 7102}

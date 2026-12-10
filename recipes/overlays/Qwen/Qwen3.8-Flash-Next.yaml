@@ -1041,7 +1041,7 @@ presets:
         tp: 4
         pp: 2
         nodes: 1
-        instances:
+        processes:
           - {id: p, host: p, devices: [0, 1, 2, 3, 4, 5, 6, 7], dp_start: 0, local_dp: 1, http_port: 25568, kv_port: 32600,
             lookup_id: qwen38_pool_p}
         args:
@@ -1067,7 +1067,7 @@ presets:
         tp: 2
         pp: 1
         nodes: 1
-        instances:
+        processes:
           - {id: d, host: d, devices: [0, 1, 2, 3, 4, 5, 6, 7], dp_start: 0, local_dp: 4, http_port: 25569, kv_port: 32700,
             lookup_id: qwen38_pool_d}
         args:
@@ -1237,7 +1237,7 @@ presets:
         tp: 2
         pp: 2
         nodes: 1
-        instances:
+        processes:
           - {id: p, host: pd0, devices: [0, 1, 2, 3, 4, 5, 6, 7], dp_start: 0, local_dp: 2, http_port: 25568, kv_port: 32600,
             lookup_id: qwen38_pool_p}
         remove_args: [--compilation-config]
@@ -1258,7 +1258,7 @@ presets:
         tp: 2
         pp: 1
         nodes: 1
-        instances:
+        processes:
           - {id: d, host: pd0, devices: [8, 9, 10, 11, 12, 13, 14, 15], dp_start: 0, local_dp: 4, http_port: 25569, kv_port: 32700,
             lookup_id: qwen38_pool_d}
         args:
@@ -1462,7 +1462,7 @@ presets:
         tp: 2
         pp: 1
         nodes: 1
-        instances:
+        processes:
           - {id: p, host: pd0, devices: [0, 1, 2, 3], dp_start: 0, local_dp: 2, http_port: 8247, kv_port: '32470', lookup_id: '0'}
         args:
           - --compilation-config
@@ -1484,7 +1484,7 @@ presets:
         tp: 2
         pp: 1
         nodes: 1
-        instances:
+        processes:
           - {id: d, host: pd0, devices: [4, 5, 6, 7], dp_start: 0, local_dp: 2, http_port: 8248, kv_port: '32480', lookup_id: '1'}
         args:
           - --compilation-config
