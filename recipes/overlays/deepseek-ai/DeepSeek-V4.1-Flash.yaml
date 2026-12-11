@@ -586,7 +586,7 @@ presets:
             export MMC_META_CONFIG_PATH="${MEMCACHE_CONFIG_DIR}/meta.conf"
             python3 -c 'from memcache_hybrid import MetaService; MetaService.main()'
       stages:
-        - start: [p0, p1, p2, p3, p4, p5, p6, p7, d0, d1, d2, d3, d4, d5, d6, d7]
+        - start: [p0, d0]
           wait: http_ready
         - start: [proxy]
     points:
@@ -654,16 +654,15 @@ presets:
         tp: 1
         pp: 1
         parallelism: dep
-        rank_arg: rank
+        rank_arg: start_rank
         processes:
-          - {id: p0, host: p, devices: [0], dp_start: 0, local_dp: 1, http_port: 7100}
-          - {id: p1, host: p, devices: [1], dp_start: 1, local_dp: 1, http_port: 7101}
-          - {id: p2, host: p, devices: [2], dp_start: 2, local_dp: 1, http_port: 7102}
-          - {id: p3, host: p, devices: [3], dp_start: 3, local_dp: 1, http_port: 7103}
-          - {id: p4, host: p, devices: [4], dp_start: 4, local_dp: 1, http_port: 7104}
-          - {id: p5, host: p, devices: [5], dp_start: 5, local_dp: 1, http_port: 7105}
-          - {id: p6, host: p, devices: [6], dp_start: 6, local_dp: 1, http_port: 7106}
-          - {id: p7, host: p, devices: [7], dp_start: 7, local_dp: 1, http_port: 7107}
+          - id: p0
+            host: p
+            devices: [0, 1, 2, 3, 4, 5, 6, 7]
+            dp_start: 0
+            local_dp: 8
+            http_port: 7100
+            http_ports: [7100, 7101, 7102, 7103, 7104, 7105, 7106, 7107]
         args:
           - --data-parallel-address
           - $HOST_P
@@ -692,16 +691,15 @@ presets:
         tp: 1
         pp: 1
         parallelism: dep
-        rank_arg: rank
+        rank_arg: start_rank
         processes:
-          - {id: d0, host: d, devices: [0], dp_start: 0, local_dp: 1, http_port: 7100}
-          - {id: d1, host: d, devices: [1], dp_start: 1, local_dp: 1, http_port: 7101}
-          - {id: d2, host: d, devices: [2], dp_start: 2, local_dp: 1, http_port: 7102}
-          - {id: d3, host: d, devices: [3], dp_start: 3, local_dp: 1, http_port: 7103}
-          - {id: d4, host: d, devices: [4], dp_start: 4, local_dp: 1, http_port: 7104}
-          - {id: d5, host: d, devices: [5], dp_start: 5, local_dp: 1, http_port: 7105}
-          - {id: d6, host: d, devices: [6], dp_start: 6, local_dp: 1, http_port: 7106}
-          - {id: d7, host: d, devices: [7], dp_start: 7, local_dp: 1, http_port: 7107}
+          - id: d0
+            host: d
+            devices: [0, 1, 2, 3, 4, 5, 6, 7]
+            dp_start: 0
+            local_dp: 8
+            http_port: 7100
+            http_ports: [7100, 7101, 7102, 7103, 7104, 7105, 7106, 7107]
         args:
           - --data-parallel-address
           - $HOST_D
@@ -729,7 +727,7 @@ presets:
       For SSD, commission the dedicated empty device on each host as described in [§5.3.1.1](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#5311-prepare-memcache).
       Every reused SSD LocalService configuration must explicitly set `ubsio.standalone.force_new_disk = false`.
 
-      Wait for MetaService, then start both sets of workers. Check every backend at `/health` on ports 7100–7107
+      Wait for MetaService, then run one native multi-port DP launch on each host to start its eight workers. Check every backend at `/health` on ports 7100–7107
       before checking `/healthcheck` and `/v1/models` on the proxy (port 1999). The model list should include `dsv41`.
       For an external hit test, restart all Prefill ranks with `--no-enable-prefix-caching`, then send two long requests
       with the same prefix and different suffixes. Across the eight Prefill endpoints, confirm `external_prefix_cache_hits_total`
@@ -788,9 +786,9 @@ presets:
           ready_when: Check for default_kv_lease_ttl=300000 in the Master startup log.
           command: mooncake_master --rpc_port=50088 --metrics_port=19003 --default_kv_lease_ttl=300000
       stages:
-        - start: [d0, d1, d2, d3, d4, d5, d6, d7]
+        - start: [d0]
           wait: http_ready
-        - start: [p0, p1, p2, p3, p4, p5, p6, p7]
+        - start: [p0]
           wait: http_ready
         - start: [proxy]
     args: [--host, $HOST_IP, --prefill-context-parallel-size, '1', --data-parallel-rpc-port, '12321', --renderer-num-workers, '4', --no-enable-prefix-caching]
@@ -815,7 +813,7 @@ presets:
               kv_connector_extra_config: {backend: mooncake, use_layerwise: false}
     runbook: |
       Verify the [Mooncake NPU client requirements](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/user_guide/feature_guide/mooncake_layerwise_adaptation_and_optimization.html#constraints-and-limitations)
-      and the Master's five-minute lease before starting Decode, then Prefill, then the proxy. Check all 16 backend `/health` endpoints.
+      and the Master's five-minute lease before starting Decode, then Prefill, then the proxy. Each model host uses one native multi-port DP launch. Check all 16 backend `/health` endpoints.
 
       On an idle pool, record `master_batch_put_end_items_total` and `master_batch_put_end_failed_items_total` at port 19003.
       Send a fresh prefix longer than 128 tokens through the proxy on port 1999. Once committed items increase and failures
@@ -849,8 +847,8 @@ presets:
       proxy: {host: p, bind: $HOST_P, args: [--workers, '4']}
       unset_env: [https_proxy, http_proxy, VLLM_DEEP_GEMM_WARMUP]
       stages:
-        - {start: [p0, p1, p2, p3], wait: http_ready}
-        - {start: [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15], wait: http_ready}
+        - {start: [p0], wait: http_ready}
+        - {start: [d0], wait: http_ready}
         - {start: [proxy]}
       container:
         ipc: host
@@ -1030,12 +1028,15 @@ presets:
         tp: 1
         pp: 1
         pcp: 4
-        rank_arg: rank
+        rank_arg: start_rank
         processes:
-          - {id: p0, host: p, devices: [0, 1, 2, 3], dp_start: 0, local_dp: 1, http_port: 7100}
-          - {id: p1, host: p, devices: [4, 5, 6, 7], dp_start: 1, local_dp: 1, http_port: 7101}
-          - {id: p2, host: p, devices: [8, 9, 10, 11], dp_start: 2, local_dp: 1, http_port: 7102}
-          - {id: p3, host: p, devices: [12, 13, 14, 15], dp_start: 3, local_dp: 1, http_port: 7103}
+          - id: p0
+            host: p
+            devices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            dp_start: 0
+            local_dp: 4
+            http_port: 7100
+            http_ports: [7100, 7101, 7102, 7103]
         env:
           HCCL_BUFFSIZE: '1024'
           HCCL_OP_EXPANSION_MODE: AIV
@@ -1059,24 +1060,15 @@ presets:
         tp: 1
         pp: 1
         pcp: 1
-        rank_arg: rank
+        rank_arg: start_rank
         processes:
-          - {id: d0, host: d, devices: [0], dp_start: 0, local_dp: 1, http_port: 7100}
-          - {id: d1, host: d, devices: [1], dp_start: 1, local_dp: 1, http_port: 7101}
-          - {id: d2, host: d, devices: [2], dp_start: 2, local_dp: 1, http_port: 7102}
-          - {id: d3, host: d, devices: [3], dp_start: 3, local_dp: 1, http_port: 7103}
-          - {id: d4, host: d, devices: [4], dp_start: 4, local_dp: 1, http_port: 7104}
-          - {id: d5, host: d, devices: [5], dp_start: 5, local_dp: 1, http_port: 7105}
-          - {id: d6, host: d, devices: [6], dp_start: 6, local_dp: 1, http_port: 7106}
-          - {id: d7, host: d, devices: [7], dp_start: 7, local_dp: 1, http_port: 7107}
-          - {id: d8, host: d, devices: [8], dp_start: 8, local_dp: 1, http_port: 7108}
-          - {id: d9, host: d, devices: [9], dp_start: 9, local_dp: 1, http_port: 7109}
-          - {id: d10, host: d, devices: [10], dp_start: 10, local_dp: 1, http_port: 7110}
-          - {id: d11, host: d, devices: [11], dp_start: 11, local_dp: 1, http_port: 7111}
-          - {id: d12, host: d, devices: [12], dp_start: 12, local_dp: 1, http_port: 7112}
-          - {id: d13, host: d, devices: [13], dp_start: 13, local_dp: 1, http_port: 7113}
-          - {id: d14, host: d, devices: [14], dp_start: 14, local_dp: 1, http_port: 7114}
-          - {id: d15, host: d, devices: [15], dp_start: 15, local_dp: 1, http_port: 7115}
+          - id: d0
+            host: d
+            devices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            dp_start: 0
+            local_dp: 16
+            http_port: 7100
+            http_ports: [7100, 7101, 7102, 7103, 7104, 7105, 7106, 7107, 7108, 7109, 7110, 7111, 7112, 7113, 7114, 7115]
         env:
           HCCL_BUFFSIZE: '4096'
         args:
@@ -1101,6 +1093,8 @@ presets:
       Reserve capacity for vLLM and the OS when sizing the two 200GB providers. Use the same W4A8 checkpoint on both hosts.
       Set MEMCACHE_INSTALL_PATH to the Location reported by pip show memcache_hybrid on that host.
       Wait for both standalone providers to print “Successfully initialized Memcache” before starting any vLLM process.
+      Run one native multi-port DP launch on each host. The Ascend supervisor in the selected v0.34.0rc1 image
+      assigns four NPUs to each Prefill rank and one to each Decode rank.
       After all four Prefill and sixteen Decode endpoints are healthy, start the proxy.
       Through the proxy, send two long requests with the same prefix and different suffixes. Check every Prefill rank
       for increased external_prefix_cache_hits_total and successful Memcache get/load. Confirm Decode receives the transferred KV.
@@ -1112,6 +1106,10 @@ guide_sections:
     path in both model containers. Use W4A8 on A3 and the original MXFP
     checkpoint on 950DT. The linked tutorials include the SDK installation
     and the checks for external cache hits.
+
+    Prepare each host's configuration files in Pool Config. The Prefill and Decode
+    steps read those files and launch one multi-port DP supervisor per host with
+    `--data-parallel-multi-port-external-lb`. The supervisor starts the local DP ranks.
 
     - [950DT Memcache (§5.3.1)](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#531-memcache-kv-cache-pool) starts one MetaService. Each worker contributes memory through its embedded LocalService. Once Meta is ready, start both worker groups.
     - [A3 Memcache (§5.3.2)](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#532-memcache-kv-cache-pool) starts one capacity provider on each model host. Wait for both providers to log `Successfully initialized Memcache` before starting Prefill, then Decode. The engine clients contribute zero DRAM. For SSD reuse, check the provider's configuration on each host.
