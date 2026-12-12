@@ -963,8 +963,8 @@ presets:
           memcache_template: mmc-local.conf
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
           note: >-
-            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
-            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+            Set MEMCACHE_FORCE_NEW_DISK to true or false for each A2 host. With true, starting
+            the workers clears that host's SSD. Use only dedicated cache devices.
           text: |
             ock.mmc.meta_service_url = tcp://${HOST_P}:5000
             ock.mmc.local_service.config_store_url = tcp://${HOST_P}:6000
@@ -977,7 +977,7 @@ presets:
             ubsio.disk.path = ${SSD_DEVICE_PATH}
             ubsio.mem.size_in_gb = 10
             ubsio.standalone.device_count = 8
-            ubsio.standalone.force_new_disk = false
+            ubsio.standalone.force_new_disk = ${MEMCACHE_FORCE_NEW_DISK}
       pool_service:
         - id: metaservice
           label: MetaService
@@ -1157,8 +1157,7 @@ presets:
           memcache_template: mmc-local.conf
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local-standalone.conf
           note: >-
-            Only this service owns the two SSD devices. Follow Section 5.5 for first-time initialization
-            on dedicated empty devices. Keep force_new_disk=false when starting with prepared devices.
+            Starting the standalone provider clears both dedicated SSD devices. The P/D clients use a separate file.
           text: |
             ock.mmc.meta_service_url = tcp://127.0.0.1:15000
             ock.mmc.local_service.config_store_url = tcp://127.0.0.1:16000
@@ -1171,7 +1170,7 @@ presets:
             ubsio.disk.path = ${SSD_DEVICE_PATH}:${SSD_DEVICE_PATH_2}
             ubsio.mem.size_in_gb = 160
             ubsio.standalone.device_count = 1
-            ubsio.standalone.force_new_disk = false
+            ubsio.standalone.force_new_disk = true
         - id: local
           label: mmc-local.conf (vLLM clients)
           memcache_template: mmc-local.conf
@@ -1397,8 +1396,7 @@ presets:
           roles: [prefill]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local-p.conf
           note: >-
-            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
-            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+            Starting the Prefill LocalServices clears the dedicated SSD. Keep the stack running during reuse tests.
           text: |
             ock.mmc.meta_service_url = tcp://${HOST_PD0}:25250
             ock.mmc.local_service.config_store_url = tcp://${HOST_PD0}:25251
@@ -1411,15 +1409,14 @@ presets:
             ubsio.disk.path = ${SSD_DEVICE_PATH}
             ubsio.mem.size_in_gb = 10
             ubsio.standalone.device_count = 8
-            ubsio.standalone.force_new_disk = false
+            ubsio.standalone.force_new_disk = true
         - id: local-decode
           label: mmc-local-d.conf
           memcache_template: mmc-local.conf
           roles: [decode]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-local-d.conf
           note: >-
-            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
-            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+            Starting the Decode LocalServices clears the dedicated SSD. Keep the stack running during reuse tests.
           text: |
             ock.mmc.meta_service_url = tcp://${HOST_PD0}:25250
             ock.mmc.local_service.config_store_url = tcp://${HOST_PD0}:25251
@@ -1432,7 +1429,7 @@ presets:
             ubsio.disk.path = ${SSD_DEVICE_PATH}
             ubsio.mem.size_in_gb = 10
             ubsio.standalone.device_count = 8
-            ubsio.standalone.force_new_disk = false
+            ubsio.standalone.force_new_disk = true
       pool_service:
         - id: metaservice
           label: MetaService
@@ -1936,6 +1933,11 @@ guide_sections:
     Both long-context roles use YaRN and a 1,010,000-token service limit.
 
     #### MemCache three-tier pooling on A3 and 950DT
+
+    **New SSD pools can clear the configured devices on each LocalService start.**
+    Select the initialization policy per host on A2. The A3 and 950DT examples set
+    `force_new_disk=true`. For reuse, each approved SSD LocalService file needs one
+    explicit `ubsio.standalone.force_new_disk=false`.
 
     For the A3 pool, follow [v0.34.0rc Section 4.3](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling)
     to prepare the two dedicated devices and the container. Initialize the model runtime in each terminal.

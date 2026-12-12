@@ -610,8 +610,7 @@ presets:
             - *dsv41_950dt_meta
             - <<: *dsv41_950dt_local
               note: >-
-                Map each host's own commissioned cache device. For first use, follow the linked §5.3.1.1 procedure on a dedicated empty disk.
-                It initializes the device with force_new_disk=true; set it back to false before launching these workers.
+                Follow §5.3.1.1 on each host. Starting the workers clears the dedicated SSD on that host.
                 Each of the eight LocalServices requires an additional 5 GiB of UBS IO memory.
               text: |
                 ock.mmc.meta_service_url = tcp://${HOST_P}:5000
@@ -627,7 +626,7 @@ presets:
                 ubsio.disk.path = ${SSD_DEVICE_PATH}
                 ubsio.mem.size_in_gb = 5
                 ubsio.standalone.device_count = 8
-                ubsio.standalone.force_new_disk = false
+                ubsio.standalone.force_new_disk = true
     args:
       - --host
       - $HOST_IP
@@ -967,7 +966,7 @@ presets:
             - *a3_meta_config
             - *a3_client_config
             - <<: *a3_provider_config
-              note: Initialize fresh dedicated devices using the tutorial before selecting SSD reuse.
+              note: Starting this standalone provider clears its host's dedicated cache SSD. The vLLM clients do not own the device.
               text: |
                 ock.mmc.meta_service_url = tcp://${HOST_P}:5000
                 ock.mmc.local_service.config_store_url = tcp://${HOST_P}:6000
@@ -980,7 +979,7 @@ presets:
                 ubsio.disk.path = ${SSD_DEVICE_PATH}
                 ubsio.mem.size_in_gb = 50
                 ubsio.standalone.device_count = 1
-                ubsio.standalone.force_new_disk = false
+                ubsio.standalone.force_new_disk = true
           pool_service:
             - *a3_meta_service
             - {<<: *a3_prefill_provider, memcache_storage: ssd}
@@ -1115,10 +1114,10 @@ guide_sections:
     - [A3 Memcache (§5.3.2)](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#532-memcache-kv-cache-pool) starts one capacity provider on each model host. Wait for both providers to log `Successfully initialized Memcache` before starting Prefill, then Decode. The engine clients contribute zero DRAM. For SSD reuse, check the provider's configuration on each host.
     - [950DT Mooncake (§5.3.4, experimental)](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/DeepSeek-V4.1-Flash.html#deepseek-v41-950dt-mooncake-pool) uses the CPU memory pool. Start the Master, Decode, Prefill and proxy in order. The preset disables local prefix caching for the external-hit verification run. After verification, follow the tutorial to restore local prefix caching.
 
-    Use the Memcache SSD option with a dedicated cache device on each host.
-    Prepare a new device following the matching tutorial before running the
-    reuse commands. Keep exactly one explicit `ubsio.standalone.force_new_disk=false`
-    in each approved SSD configuration.
+    **New SSD pools clear the configured devices on every LocalService start.**
+    Use dedicated empty cache devices. On 950DT the workers start LocalServices.
+    On A3 the standalone providers own the SSDs. For an existing pool, use approved
+    SSD files with exactly one explicit `ubsio.standalone.force_new_disk=false` per file.
 
     ## Ascend 950DT PD deployment with KV Offload disabled
 
