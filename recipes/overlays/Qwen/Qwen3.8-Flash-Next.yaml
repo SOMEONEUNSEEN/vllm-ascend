@@ -1094,8 +1094,8 @@ presets:
     hardware: ascend_910c
     strategy: pd_cluster
     variants: [ascend_w4a8]
-    description: Run Prefill and Decode on separate NPU groups in one container.
-    image: quay.io/ascend/vllm-ascend:v0.32.0rc1-a3
+    description: One standalone Memcache provider shares an A3 host with MetaService and zero-capacity Prefill and Decode clients.
+    image: quay.io/ascend/vllm-ascend:v0.34.0rc1-a3
     select:
       pd_router: ascend
       pd_connector: mooncake_ascend
@@ -1107,13 +1107,16 @@ presets:
         spec_decoding: true
     source:
       label: Qwen3.8-Flash-Next, A3 pooled serving
-      href: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/Qwen3.8-Flash-Next.html#55-pd-separation-with-memcache-three-tier-kv-cache-pool
+      href: https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/Qwen3.8-Flash-Next.html#55-pd-separation-with-memcache-three-tier-kv-cache-pool
       key: qwen3.8-flash-next-a3-pool
-      revision: 8b228fa503bc96f08cad151c90ab0c4b5b2f1dcf
+      revision: 046986aed819d8bce894c452b8e907edf6c9f8cd
     router_port: 25570
     pd_launch:
-      setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling
+      setup_url: https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling
+      memcache_storage: dram
+      memcache_client_only: true
       container:
+        name: vllm-ascend-qwen38-pool
         note: >-
           Memcache maps both SSD devices into the container and mounts the configuration directory at the same path.
           Set MEMCACHE_CONFIG_DIR, SSD_DEVICE_PATH and SSD_DEVICE_PATH_2 in the host shell before docker run.
@@ -1127,6 +1130,7 @@ presets:
           test -b "${SSD_DEVICE_PATH_2}" || { echo "SSD_DEVICE_PATH_2 is not a block device" >&2; exit 1; }
         shm_size: 128g
         volumes:
+          - /root/.cache:/root/.cache
           - /usr/local/Ascend/driver/tools/hccn_tool:/usr/local/Ascend/driver/tools/hccn_tool
           - /etc/hccn.conf:/etc/hccn.conf:ro
           - ${MEMCACHE_CONFIG_DIR}:${MEMCACHE_CONFIG_DIR}
@@ -1140,45 +1144,83 @@ presets:
           memcache_template: mmc-meta.conf
           roles: [prefill]
           path: ${MEMCACHE_CONFIG_DIR}/mmc-meta.conf
-          note: >-
-            MetaService reads this file on the Prefill host. Keep these endpoints identical in every LocalService file.
+          note: MetaService, the provider and both workers share the host network.
           text: |
-            ock.mmc.meta_service_url = tcp://${HOST_PD0}:15000
-            ock.mmc.meta_service.config_store_url = tcp://${HOST_PD0}:16000
-            ock.mmc.meta_service.metrics_url = http://${HOST_PD0}:18000
+            ock.mmc.meta_service_url = tcp://127.0.0.1:15000
+            ock.mmc.meta_service.config_store_url = tcp://127.0.0.1:16000
+            ock.mmc.meta_service.metrics_url = http://127.0.0.1:18000
             ock.mmc.log_level = info
             ock.mmc.evict_threshold_high = 70
             ock.mmc.evict_threshold_low = 60
-        - id: local
-          label: mmc-local.conf
+        - id: provider
+          label: mmc-local-standalone.conf (capacity provider)
           memcache_template: mmc-local.conf
-          path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-local-standalone.conf
           note: >-
-            The worker startup check requires one explicit force_new_disk=false here, which keeps the data on the
-            mapped SSD. The tutorial's new-pool example uses true to initialize empty disks.
+            Only this service owns the two SSD devices. Follow Section 5.5 for first-time initialization
+            on dedicated empty devices. Keep force_new_disk=false when starting with prepared devices.
           text: |
-            ock.mmc.meta_service_url = tcp://${HOST_PD0}:15000
-            ock.mmc.local_service.config_store_url = tcp://${HOST_PD0}:16000
+            ock.mmc.meta_service_url = tcp://127.0.0.1:15000
+            ock.mmc.local_service.config_store_url = tcp://127.0.0.1:16000
             ock.mmc.log_level = info
             ock.mmc.local_service.world_size = 256
             ock.mmc.local_service.protocol = device_sdma
-            ock.mmc.local_service.dram.size = 10GB
+            ock.mmc.local_service.dram.size = 160GB
             ock.mmc.local_service.max.dram.size = 1024GB
             ock.mmc.local_service.storage.enabled = true
             ubsio.disk.path = ${SSD_DEVICE_PATH}:${SSD_DEVICE_PATH_2}
-            ubsio.mem.size_in_gb = 10
-            ubsio.standalone.device_count = 16
+            ubsio.mem.size_in_gb = 160
+            ubsio.standalone.device_count = 1
             ubsio.standalone.force_new_disk = false
+        - id: local
+          label: mmc-local.conf (vLLM clients)
+          memcache_template: mmc-local.conf
+          path: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
+          note: Both workers use this zero-capacity client file. Configure SSD settings only in the provider file.
+          text: |
+            ock.mmc.meta_service_url = tcp://127.0.0.1:15000
+            ock.mmc.local_service.config_store_url = tcp://127.0.0.1:16000
+            ock.mmc.log_level = info
+            ock.mmc.local_service.world_size = 256
+            ock.mmc.local_service.protocol = device_sdma
+            ock.mmc.local_service.dram.size = 0GB
+            ock.mmc.local_service.max.dram.size = 1024GB
+            ock.mmc.local_service.hbm.size = 0GB
+            ock.mmc.local_service.storage.enabled = false
       pool_service:
         - id: metaservice
           label: MetaService
           host: pd0
-          description: Memcache metadata and configuration service. Start it on the Prefill host and wait for its ports before the workers.
+          description: Start MetaService in its own terminal before starting the standalone provider.
+          ready_when: Confirm MetaService and ConfigStore are listening on the configured ports.
           command: |-
-            export LD_LIBRARY_PATH="$(python -c 'import importlib.util as u; print(":".join(next(iter(u.find_spec(n).submodule_search_locations)) + "/lib" for n in ("memfabric_hybrid", "memcache_hybrid")))'):${LD_LIBRARY_PATH:-}"
-            export PYTHONHASHSEED=0
+            set -eu
+            export LD_LIBRARY_PATH="${MEMCACHE_LIB_DIR}:${MEMFABRIC_LIB_DIR}:${PYTHON_LIB_DIR}:${LD_LIBRARY_PATH:-}"
             export MMC_META_CONFIG_PATH="${MEMCACHE_CONFIG_DIR}/mmc-meta.conf"
-            python -c "from memcache_hybrid import MetaService; MetaService.main()"
+            python3 -c 'from memcache_hybrid import MetaService; MetaService.main()'
+        - id: standalone
+          label: Standalone LocalService
+          host: pd0
+          memcache_config: provider
+          memcache_storage: ssd
+          description: Start the provider in another terminal after MetaService is ready. Leave it running.
+          ready_when: Wait for "Successfully initialized Memcache" and verify nonzero DRAM capacity before starting P/D.
+          command: |-
+            export LD_LIBRARY_PATH="${MEMCACHE_LIB_DIR}:${MEMFABRIC_LIB_DIR}:${PYTHON_LIB_DIR}:${LD_LIBRARY_PATH:-}"
+            blockdev --getsize64 "${SSD_DEVICE_PATH}"
+            blockdev --getsize64 "${SSD_DEVICE_PATH_2}"
+            python3 -u - <<'PY'
+            import time
+            from memcache_hybrid import DistributedObjectStore
+
+            store = DistributedObjectStore()
+            result = store.init(0)
+            if result != 0:
+                raise RuntimeError(f"Failed to initialize Memcache: {result}")
+            print("Successfully initialized Memcache", flush=True)
+            while True:
+                time.sleep(1)
+            PY
       hosts: [pd0]
       proxy: {host: pd0}
       stages:
@@ -1223,6 +1265,7 @@ presets:
       no_proxy: localhost,127.0.0.1,$HOST_IP
       NO_PROXY: localhost,127.0.0.1,$HOST_IP
       VLLM_USE_MODELSCOPE: 'True'
+      LD_LIBRARY_PATH: '${MEMCACHE_LIB_DIR}:${MEMFABRIC_LIB_DIR}:${PYTHON_LIB_DIR}:${MOONCAKE_LIB_DIR}:${LD_LIBRARY_PATH:-}'
       PYTHONHASHSEED: '0'
       MMC_LOCAL_CONFIG_PATH: ${MEMCACHE_CONFIG_DIR}/mmc-local.conf
       ACL_OP_INIT_MODE: '1'
@@ -1269,13 +1312,17 @@ presets:
           - --kv-transfer-config
           - '{"kv_connector":"MooncakeConnectorV2","kv_role":"kv_consumer","kv_connector_extra_config":{"prefill":{"dp_size":2,"tp_size":2,"pp_size":2},"decode":{"dp_size":4,"tp_size":2}}}'
         env:
+          HCCL_OP_EXPANSION_MODE: AIV
           HCCL_NPU_SOCKET_PORT_RANGE: 61500-61599
           HCCL_BUFFSIZE: '512'
         json_args:
           --speculative-config:
             enforce_eager: false
-    runbook: Use the prepared role containers with the Memcache libraries on LD_LIBRARY_PATH. Set MEMCACHE_CONFIG_DIR to the
-      directory containing the approved LocalService files and NIC_NAME to the communication interface on each host.
+    runbook: >-
+      Prepare the A3 runtime and both devices in Section 4.3. Use memcache-hybrid and memfabric-hybrid >=1.3.0
+      and set the library directories in every terminal as described in Section 5.5.
+      Budget 160 GB of pool DRAM and another 160 GB for UBS IO. Confirm the standalone provider has registered
+      capacity before starting P/D. This pooled Decode group exposes one API on port 25569.
   ascend_950dt_memcache_pool:
     label: 950DT · Memcache three-tier PD
     hardware: ascend_950dt
@@ -1890,7 +1937,18 @@ guide_sections:
 
     #### MemCache three-tier pooling on A3 and 950DT
 
-    Use the model deployment tutorial for the complete pooling procedure, including the Prefill and Decode commands.
+    For the A3 pool, follow [v0.34.0rc Section 4.3](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/Qwen3.8-Flash-Next.html#43-docker-for-three-tier-pd-pooling)
+    to prepare the two dedicated devices and the container. Initialize the model runtime in each terminal.
+    Follow [Section 5.5](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/Qwen3.8-Flash-Next.html#55-pd-separation-with-memcache-three-tier-kv-cache-pool)
+    to set `MEMCACHE_LIB_DIR`, `MEMFABRIC_LIB_DIR` and `PYTHON_LIB_DIR`. For P/D set `MOONCAKE_LIB_DIR` to the
+    directory printed by `python -c 'import mooncake; print(next(iter(mooncake.__path__)))'`.
+
+    Start MetaService and one [standalone provider](https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/user_guide/feature_guide/kv_cache_pool_ascend_store.html#Memcache-and-vLLM-Separated-Deployment)
+    before P/D. For reuse, keep the existing services and approved files. Verify nonzero registered provider capacity
+    and zero DRAM/HBM in both workers. Check the pooled APIs on 25568 and 25569 before starting the proxy on 25570.
+    The four separate Decode ports in Section 5.2 apply only to its per-rank launch.
+
+    For 950DT, use the model deployment tutorial for the complete pooling procedure.
 
     1. Before starting the container, prepare the SSD or loop devices and mount them together with the MemCache configuration directory as shown in [Section 4.3, Docker for three-tier PD pooling](https://github.com/vllm-project/vllm-ascend/blob/a41e2ff8ba274328f9ef2ff27d15653df1d2e8ee/docs/source/tutorials/models/Qwen3.8-Flash-Next.md#43-docker-for-three-tier-pd-pooling).
     2. In [Section 5.5, PD separation with a MemCache three-tier KV cache pool](https://github.com/vllm-project/vllm-ascend/blob/a41e2ff8ba274328f9ef2ff27d15653df1d2e8ee/docs/source/tutorials/models/Qwen3.8-Flash-Next.md#55-pd-separation-with-memcache-three-tier-kv-cache-pool), select your hardware. For a new pool, configure the MetaService and LocalService files and start MetaService. For an existing pool, use its endpoints and LocalService files and preserve its disk initialization settings.

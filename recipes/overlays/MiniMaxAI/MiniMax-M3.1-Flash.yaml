@@ -908,17 +908,22 @@ presets:
         spec_decoding: true
     source:
       label: MiniMax-M3.1-Flash, 950DT pooled serving
-      href: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/MiniMax-M3.1-Flash.html#54-prefill-decode-disaggregation-with-kv-cache-pool
+      href: https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/MiniMax-M3.1-Flash.html#54-prefill-decode-disaggregation-with-kv-cache-pool
       key: minimax-m3.1-flash-950dt-pool
-      revision: 8b228fa503bc96f08cad151c90ab0c4b5b2f1dcf
+      revision: 046986aed819d8bce894c452b8e907edf6c9f8cd
     router_port: 19080
     pd_launch:
-      setup_url: https://docs.vllm.ai/projects/ascend/en/v0.32.0rc/tutorials/models/MiniMax-M3.1-Flash.html#541-prerequisites
+      setup_url: https://docs.vllm.ai/projects/ascend/en/v0.34.0rc/tutorials/models/MiniMax-M3.1-Flash.html#541-prerequisites
       container:
         note: >-
-          Pooling adds mounts to the model container. Create the local SSD directory on the
-          host first; each host keeps its own offload copy.
-        host_prep: mkdir -p "${MOONCAKE_SSD_DIR}"
+          Choose a mounted local SSD on each host. Check the filesystem and free space
+          for eight ranks at 10 GiB each. Device UB needs /etc/hixlep. The Section 4.1
+          /etc/hccn.conf mount is optional for the Section 5.4.1 deployment.
+        host_prep: |-
+          mkdir -p "${MOONCAKE_SSD_DIR}"
+          findmnt -T "${MOONCAKE_SSD_DIR}"
+          df -hT "${MOONCAKE_SSD_DIR}"
+        name: minimax_m31_flash
         shm_size: 100g
         ipc: host
         volumes:
@@ -934,26 +939,25 @@ presets:
         - id: master
           label: Mooncake Master
           host: p
-          description: Metadata coordinator of the KV pool. One per pool, started before the workers.
+          description: Start one Mooncake Master on the Prefill host.
+          ready_when: Confirm Master startup and TCP connectivity to port 50088 from all three containers.
           command: |-
             mooncake_master \
               --port 50088 \
-              --eviction_high_watermark_ratio 0.5 \
+              --eviction_high_watermark_ratio 0.9 \
               --eviction_ratio 0.1 \
               --default_kv_lease_ttl 11000 \
               --enable_offload=true \
-              --offload_on_evict=true \
-              --offload_force_evict=false \
               --client_ttl=120
       pool_config:
         - id: mooncake-prefill
           label: Prefill mooncake.json
           roles: [prefill]
           path: $MOONCAKE_CONFIG_PATH
-          default: /etc/mooncake/mooncake.json
+          default: /workspace/mooncake.json
           note: >-
-            Prefill keeps preferred_segment false. Its worker step reads the file at this
-            default path.
+            Prefill sets preferred_segment to false. Allow 64 GB per contributing rank
+            plus the SSD I/O buffer and memory for other processes.
           content:
             {
               "metadata_server": "P2PHANDSHAKE",
@@ -971,17 +975,17 @@ presets:
           label: Decode mooncake.json
           roles: [decode]
           path: $MOONCAKE_CONFIG_PATH
-          default: /etc/mooncake/mooncake.json
+          default: /workspace/mooncake.json
           note: >-
-            Both Decode hosts prefer their own segment. Their worker steps read the file at
-            this default path.
+            Both Decode hosts prefer their own segment. Size the 64 GB per rank
+            allocation to fit the available host memory.
           content:
             {
               "metadata_server": "P2PHANDSHAKE",
               "protocol": "ascend",
               "device_name": "",
               "master_server_address": "${HOST_P}:50088",
-              "global_segment_size": "SEGMENT",
+              "global_segment_size": "64GB",
               "preferred_segment": true,
               "prefer_alloc_in_same_node": true,
               "enable_ssd_offload": true,
@@ -1037,6 +1041,7 @@ presets:
       HCCL_SOCKET_IFNAME: ${NIC_NAME}
       GLOO_SOCKET_IFNAME: ${NIC_NAME}
       PYTORCH_NPU_ALLOC_CONF: expandable_segments:True
+      LD_LIBRARY_PATH: ${MOONCAKE_LIB_DIRS:+$MOONCAKE_LIB_DIRS:}${LD_LIBRARY_PATH:-}
       MOONCAKE_CONFIG_PATH: ${MOONCAKE_CONFIG_PATH}
       PYTHONHASHSEED: '0'
       MOONCAKE_OFFLOAD_LOCAL_BUFFER_SIZE_BYTES: '1073741824'
@@ -1108,8 +1113,10 @@ presets:
           - '{"kv_connector":"MooncakeConnectorV1","kv_buffer_device":"npu","kv_role":"kv_consumer","kv_connector_extra_config":{"use_ascend_direct":true,"ascend_local_comm_res_path":"/etc/hixlep","prefill":{"dp_size":1,"tp_size":4,"pp_size":2},"decode":{"dp_size":4,"tp_size":4,"pp_size":1}}}'
         env:
           HCCL_BUFFSIZE: '1024'
-    runbook: Use the prepared role containers with the checkpoint mounted at the model path and MOONCAKE_CONFIG_PATH set to
-      the local mooncake.json. Set NIC_NAME to the communication interface on each host.
+    runbook: >-
+      Set NIC_NAME on each host. For a nonstandard Mooncake installation, export MOONCAKE_LIB_DIRS
+      in the container before startup. Start D1 and D2 before waiting for both APIs on port 31060,
+      then start Prefill on port 31050 and the proxy on port 19080.
 hardware_notes:
   ascend_910c:
     title: Atlas 800I A3 runs the W8A8 ModelScope build with 100g of shm
