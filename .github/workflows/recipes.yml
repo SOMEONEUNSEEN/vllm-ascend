@@ -30,3 +30,26 @@ jobs:
     name: Ascend configuration
     needs: validate
     uses: ./.github/workflows/_recipes_validate_ascend.yaml
+
+  # Fork pilot only. A PR supplies recipe data, never a Recipes repository,
+  # ref, or release ID. The controller maps the base branch to the revision.
+  fork-validate:
+    name: Fork recipes
+    if: >-
+      github.repository == 'SOMEONEUNSEEN/vllm-ascend' &&
+      (github.base_ref == 'main' || github.base_ref == 'codex/recipes/v0.34.0')
+    uses: SOMEONEUNSEEN/recipes/.github/workflows/validate-recipes.yml@08a65dcf59560308f8568d33163778b11fbc447e
+    with:
+      source: vllm-ascend
+      path: recipes
+      renderer-repo: SOMEONEUNSEEN/recipes
+      renderer-ref: codex/recipe-versions
+
+  fork-ascend-validation:
+    name: Fork Ascend configuration
+    needs: fork-validate
+    uses: ./.github/workflows/_recipes_validate_ascend.yaml
+    with:
+      controller: ${{ needs.fork-validate.outputs.controller }}
+      renderer: ${{ needs.fork-validate.outputs.renderer }}
+      revision: ${{ needs.fork-validate.outputs.revision }}
