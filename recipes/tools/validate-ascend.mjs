@@ -42,6 +42,25 @@ function indexedYaml(dir) {
   return files;
 }
 function workersFor(result) {
+  // Pool role argv launches a shell or supervisor on the selected host.
+  // The renderer publishes the real server argv for every process on each host.
+  if (result.deploy_type === "pd_cluster" && result.pd_launch) {
+    return ["prefill", "decode"].flatMap((pdRole) => {
+      const { nodes, node_commands: commands } = result[pdRole];
+      if (!Array.isArray(commands) || !commands.length || commands.length !== nodes) {
+        throw new Error(`Incomplete pool node commands for ${pdRole}`);
+      }
+      return commands.flatMap(({ processes }) => {
+        if (!Array.isArray(processes) || !processes.length) throw new Error(`No pool processes for ${pdRole}`);
+        return processes.map(({ id, serve_argv: argv, env }) => {
+          if (!id || !env || typeof env !== "object" || Array.isArray(env)) {
+            throw new Error(`Missing pool process ID or environment for ${pdRole}`);
+          }
+          return { role: `${pdRole}/${id}`, pdRole, argv, env };
+        });
+      });
+    });
+  }
   if (result.deploy_type === "pd_cluster") return ["prefill", "decode"].map((role) => ({ role, ...result[role] }));
   if (result.deploy_type === "multi_node") return [{ role: "head", argv: result.head_argv, env: result.env },
     ...(result.worker_argvs || []).map((argv, i) => ({ role: `worker-${i + 1}`, argv, env: result.env }))];
@@ -200,6 +219,30 @@ function inspectSource(recipes, content, tools, options, allowEmpty = false) {
   return snapshot;
 }
 
+// A release directory belongs to a trusted Recipes checkout, which can be
+// newer than the renderer it pins. Never load validation code from the PR.
+async function releaseInputs(options, sha) {
+  if (options["release-dir"] === undefined && options["base-ref"] === undefined && !options["validate-source"]) return null;
+  if (!options["release-dir"]) throw new Error("A release target requires --release-dir.");
+  if (options.override?.length) throw new Error("--override cannot replace pinned release sources.");
+  const dir = path.resolve(options["release-dir"]);
+  const root = path.resolve(dir, "../..");
+  if (path.basename(path.dirname(dir)) !== "versions") throw new Error("Expected --release-dir <recipes>/versions/<id>.");
+  const baseRef = process.env.GITHUB_BASE_REF || options["base-ref"];
+  if (!baseRef || (options["base-ref"] !== undefined && options["base-ref"] !== baseRef)) {
+    throw new Error("Specify the target branch with --base-ref matching the PR base.");
+  }
+  const { resolveReleaseTarget } = await import(pathToFileURL(path.join(root, "scripts/lib/release-inputs.mjs")).href);
+  const release = await resolveReleaseTarget({ root, source: "vllm-ascend", baseRef,
+    repository: process.env.GITHUB_BASE_REF ? process.env.GITHUB_REPOSITORY : undefined });
+  if (!release || path.resolve(release.dir) !== dir) throw new Error(`--release-dir does not match the target branch ${baseRef}.`);
+  const { manifest, config, lock } = release;
+  if (manifest.renderer !== sha) throw new Error(`Release ${manifest.id} requires renderer ${manifest.renderer}, got ${sha}.`);
+  if (config.default_channel !== manifest.id || !lock[manifest.id]) throw new Error("Missing release channel or source lock.");
+  return { dir, validator: path.join(root, "scripts/validate-source.mjs"), config, lock,
+    target: { id: manifest.id, version: manifest.version, base_ref: baseRef, inputs_sha256: manifest.inputs_sha256 } };
+}
+
 export async function run(options) {
   const renderer = path.resolve(options.renderer);
   const recipes = path.resolve(options.recipes || DEFAULT_RECIPES);
@@ -212,12 +255,13 @@ export async function run(options) {
   const require = createRequire(path.join(renderer, "package.json"));
   const yaml = require("js-yaml");
   const readYaml = (file) => normalize(yaml.load(fs.readFileSync(file, "utf8")));
-  const sources = readYaml(path.join(renderer, "sources.yaml"));
+  const release = await releaseInputs(options, sha);
+  const sources = release?.config ?? readYaml(path.join(renderer, "sources.yaml"));
   const original = sources.channels?.[sources.default_channel];
   if (original?.["vllm-ascend"]?.role !== "overlay" || !original["vllm-ascend"].scope?.brands?.includes("Huawei")) {
     throw new Error("Renderer must register the Huawei-scoped vllm-ascend overlay source.");
   }
-  const lock = JSON.parse(fs.readFileSync(path.join(renderer, "sources.lock.json"), "utf8"));
+  const lock = release?.lock ?? JSON.parse(fs.readFileSync(path.join(renderer, "sources.lock.json"), "utf8"));
   const overrides = {};
   for (const override of options.override || []) {
     const equal = override.indexOf("=");
@@ -248,12 +292,17 @@ export async function run(options) {
   fs.writeFileSync(path.join(tmp, "sources.yaml"), yaml.dump(config));
   fs.writeFileSync(path.join(tmp, "sources.lock.json"), JSON.stringify(pins));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RECIPES_")));
-  Object.assign(env, { RECIPES_SOURCES: path.join(tmp, "sources.yaml"), CI: "true" });
-  const execute = (argv) => {
-    try { execFileSync(process.execPath, argv, { cwd: renderer, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 }); }
+  env.CI = "true";
+  const channelEnv = { ...env, RECIPES_SOURCES: path.join(tmp, "sources.yaml") };
+  const execute = (argv, childEnv = channelEnv) => {
+    try { execFileSync(process.execPath, argv, { cwd: renderer, env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 }); }
     catch (error) { throw new Error(`Official source preparation failed: ${error.stderr || error.stdout || error.message}`); }
   };
   try {
+    if (options["validate-source"]) {
+      // Run schema, ownership and API checks with this same target and cwd.
+      execute([release.validator, "--source", "vllm-ascend", "--dir", recipes, "--release-dir", release.dir], env);
+    }
     execute(["scripts/sync-sources.mjs", "--channel", Object.keys(channels)[0]]);
     const snapshots = [];
     const provenance = [];
@@ -266,6 +315,7 @@ export async function run(options) {
     const head = snapshots[0];
     const comparison = compareFindings(head.findings, baseline ? snapshots[1].findings : null, options["warnings-as-errors"]);
     const report = { version: 1, created_at: new Date().toISOString(), renderer_sha: sha,
+      ...(release && { release: release.target }),
       mode: baseline ? "no-new-errors" : "strict", provenance: provenance[0], baseline_provenance: provenance[1] || null,
       coverage: "Huawei standalone recipes and overlays; builder defaults plus every declared Ascend preset/point, with effective images, features and frontend. Installation fallbacks and missing independent PD expectations are warnings. No model execution.",
       limitations: ["No exhaustive feature combinations, baseline opt-outs or topology enumeration.",
@@ -293,6 +343,7 @@ export async function run(options) {
 const safeCell = (value) => String(value ?? "—").replaceAll("|", "\\|").replace(/[\r\n]/g, " ").replaceAll("<", "&lt;");
 export function markdownReport(report, limit = Infinity) {
   const lines = ["# Ascend recipe configuration checks", "", `Renderer: \`${report.renderer_sha}\`; mode: **${report.mode}**.`, "",
+    ...(report.release ? [`Release: \`${report.release.id}\` from \`${report.release.base_ref}\`; inputs SHA-256: \`${report.release.inputs_sha256}\`.`, ""] : []),
     `Models: ${report.summary.models}; configurations: ${report.summary.scenarios}; new errors: ${report.summary.new_errors}; existing errors: ${report.summary.existing_errors}; blocking: ${report.summary.blocking}.`, "",
     "A successful no-new-errors check does not mean every configuration is valid or NPU-tested.", "",
     "| Category | Severity | Model | Hardware / variant / strategy / preset / point | Rule | Finding |", "| --- | --- | --- | --- | --- | --- |"];
@@ -311,11 +362,12 @@ export function markdownReport(report, limit = Infinity) {
 async function main() {
   const { values } = parseArgs({ options: {
     renderer: { type: "string" }, recipes: { type: "string" }, "baseline-recipes": { type: "string" },
+    "release-dir": { type: "string" }, "base-ref": { type: "string" }, "validate-source": { type: "boolean" },
     model: { type: "string" }, hardware: { type: "string" }, variant: { type: "string" }, strategy: { type: "string" },
     report: { type: "string" }, "pd-expectations": { type: "string" }, override: { type: "string", multiple: true },
     "warnings-as-errors": { type: "boolean", default: false }, help: { type: "boolean", default: false },
   } });
-  if (values.help) { console.log("validate-ascend.mjs --renderer PATH [--recipes PATH] [--baseline-recipes PATH] [--report FILE.json] [--model org/model] [--hardware ID] [--variant KEY] [--strategy KEY] [--pd-expectations FILE] [--override source=directory] [--warnings-as-errors]"); return; }
+  if (values.help) { console.log("validate-ascend.mjs --renderer PATH [--release-dir PATH --base-ref BRANCH [--validate-source]] [--recipes PATH] [--baseline-recipes PATH] [--report FILE.json] [--model org/model] [--hardware ID] [--variant KEY] [--strategy KEY] [--pd-expectations FILE] [--override source=directory] [--warnings-as-errors]"); return; }
   if (!values.renderer) throw new Error("--renderer is required");
   if (values.report && !/\.json$/i.test(values.report)) throw new Error("--report must end in .json");
   let report;

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { after, test } from "node:test";
 import { assertInstallationAdapter, installationFor } from "./ascend-checks.mjs";
@@ -114,6 +114,36 @@ test("every declared preset point is checked with its own image and JSON edits",
 test("an invalid KV role in an opt-in preset still blocks without external expectations", async () => {
   const report = await run(presetConfig({ pd: true, active: false, badRole: true }));
   assert.ok(report.comparison.blocking.some((f) => f.preset === "tuned" && f.code === "ASC014"));
+});
+
+test("pool checks use the server argv and environment of every process on every host", async () => {
+  const options = presetConfig({ pd: true, active: false });
+  const file = path.join(options.recipes, "overlays/test/Fixture.yaml");
+  const patch = yaml.load(fs.readFileSync(file, "utf8"));
+  const preset = patch.presets.tuned;
+  preset.select.kv_offload = "ascend_store_memcache";
+  preset.router_port = 9000;
+  preset.pd_launch = { hosts: ["p0", "p1", "d0"], proxy: { host: "p0" }, setup_url: "https://example.org/pool" };
+  preset.env = { MMC_LOCAL_CONFIG_PATH: "$MMC_LOCAL_CONFIG_PATH" };
+  preset.roles = Object.fromEntries(["prefill", "decode"].map((role) => [role, {
+    tp: 1, parallelism: "dep", rank_arg: "rank",
+    processes: [0, 1].map((rank) => ({
+      id: role[0] + rank, host: role === "prefill" ? "p" + rank : "d0", dp_start: rank, local_dp: 1,
+      devices: [rank], http_port: 8000 + rank, lookup_id: String(rank),
+    })),
+  }]));
+  write(file, patch);
+  const report = await run(options);
+  const checked = report.results.find((r) => r.preset === "tuned");
+  assert.equal(report.summary.blocking, 0, JSON.stringify(report.comparison.blocking));
+  assert.deepEqual(checked.workers.map((w) => w.role), ["prefill/p0", "prefill/p1", "decode/d0", "decode/d1"]);
+  assert.ok(checked.workers.every((w) => w.argv.includes("--kv-transfer-config")));
+
+  preset.roles.decode.processes[1].env = { VLLM_USE_FLASHINFER_MOE_FP8: "1" };
+  write(file, patch);
+  const invalid = await run(options);
+  assert.deepEqual(invalid.comparison.blocking.map((f) => [f.code, f.role, f.evidence.at(-1)]),
+    [["ASC030", "decode/d1", "1"]]);
 });
 
 test("the default multi-node preset keeps its declared node count", async () => {
@@ -423,6 +453,70 @@ test("CLI saves reports and uses exit 0, 1 and 2 for success, findings and bad i
     "--report", failure], { encoding: "utf8", env }).status, 2);
   assert.equal(JSON.parse(fs.readFileSync(failure, "utf8")).status, "tool-error");
 });
+test("release validation shares a trusted target across both checks and the baseline", () => {
+  // Simulate the Recipes control checkout so main CI works with an older
+  // official renderer. Its real assembler and rendering helpers still run.
+  const root = path.join(tmp, "control");
+  const id = "v0.34.0-r1";
+  const baseRef = "releases/v0.34.0";
+  const dir = path.join(root, "versions", id);
+  const scripts = path.join(root, "scripts");
+  const recipes = fixture();
+  const file = path.join(tmp, "release.json");
+  const sha = execFileSync("git", ["-C", renderer, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const manifest = { id, version: "v0.34.0", renderer: sha, inputs_sha256: "a".repeat(64) };
+  const channel = sources.channels[sources.default_channel];
+  const config = { default_channel: id, channels: { [id]: {
+    vllm: { ...channel.vllm, local: coreDir }, "vllm-ascend": { ...channel["vllm-ascend"], ref: baseRef },
+  } } };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.join(scripts, "lib"), { recursive: true });
+  const control = () => fs.writeFileSync(path.join(scripts, "lib/release-inputs.mjs"), `
+    export function resolveReleaseTarget({ source, baseRef, repository }) {
+      if (repository && repository !== "test/vllm-ascend") throw new Error("unknown repository");
+      if (source !== "vllm-ascend" || baseRef !== "${baseRef}") return null;
+      return ${JSON.stringify({ dir, manifest, config, lock: { [id]: {} } })};
+    }`);
+  control();
+  const validator = path.join(scripts, "validate-source.mjs");
+  const marker = path.join(tmp, "official-validation");
+  fs.writeFileSync(validator, `
+    import assert from "node:assert/strict";
+    import fs from "node:fs";
+    assert.equal(process.cwd(), ${JSON.stringify(renderer)});
+    assert.deepEqual(process.argv.slice(2), ${JSON.stringify(["--source", "vllm-ascend", "--dir", recipes, "--release-dir", dir])});
+    assert.equal(process.env.RECIPES_SOURCES, undefined);
+    fs.writeFileSync(${JSON.stringify(marker)}, "checked");`);
+  const env = { ...process.env, GITHUB_BASE_REF: baseRef, GITHUB_REPOSITORY: "test/vllm-ascend", RECIPES_SOURCES: empty };
+  delete env.GITHUB_STEP_SUMMARY;
+  const args = [cli, "--renderer", renderer, "--recipes", recipes, "--baseline-recipes", fixture(),
+    "--release-dir", dir, "--report", file];
+  const invoke = (...extra) => spawnSync(process.execPath, [...args, ...extra], { encoding: "utf8", env });
+  const ok = invoke("--validate-source");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(fs.existsSync(marker));
+  const report = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(report.release.id, id);
+  assert.equal(report.release.base_ref, baseRef);
+  assert.equal(report.release.inputs_sha256, manifest.inputs_sha256);
+  assert.equal(report.provenance.vllm.local, true);
+  assert.equal(report.baseline_provenance.vllm.local, true);
+  assert.match(invoke("--override", overrides[0]).stderr, /cannot replace pinned release sources/);
+  assert.match(invoke("--base-ref", "main").stderr, /matching the PR base/);
+  env.GITHUB_REPOSITORY = "different/vllm-ascend";
+  assert.match(invoke().stderr, /unknown repository/);
+  env.GITHUB_REPOSITORY = "test/vllm-ascend";
+  env.GITHUB_BASE_REF = "main";
+  assert.match(invoke().stderr, /does not match the target branch/);
+  delete env.GITHUB_BASE_REF;
+  fs.writeFileSync(validator, 'throw new Error("schema validation failed");');
+  assert.equal(invoke("--base-ref", baseRef).status, 0); // CI has already checked the schema.
+  assert.match(invoke("--base-ref", baseRef, "--validate-source").stderr, /schema validation failed/);
+  manifest.renderer = "0".repeat(40);
+  control();
+  assert.match(invoke("--base-ref", baseRef).stderr, /requires renderer/);
+});
+
 test("temporary channels are cleaned without changing renderer sources or public output", async () => {
   const sourceBefore = fs.readFileSync(path.join(renderer, "sources.yaml"), "utf8");
   await run(config());

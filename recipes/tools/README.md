@@ -79,6 +79,50 @@ for input/tool failures. In no-new-errors mode, `0` does **not** mean all
 configurations are valid. `--warnings-as-errors` also blocks new warnings, or
 all warnings when no baseline is supplied.
 
+## Check a maintained release
+
+The read-only fork pilot runs on `SOMEONEUNSEEN/vllm-ascend` for PRs to
+`main` and `codex/recipes/v0.34.0`. A maintenance
+branch must also be approved in the Recipes catalog. The workflow passes
+the exact Recipes controller commit
+from the first job into the Ascend job. A maintenance PR also passes the
+resolved revision and renderer commit. Both jobs use GitHub-hosted runners
+without publication credentials. Upstream CI and preview dispatch are
+unchanged.
+
+Use the following opt-in command for a release PR. Keep a trusted Recipes
+checkout containing the version catalog and validation scripts separate from
+the Ascend candidate. Check out a reviewed Recipes commit in `/tmp/control`
+and the target Ascend revision in `/tmp/ascend-base`. The example assumes
+the catalog selects `v0.34.0-r1` for `codex/recipes/v0.34.0`.
+
+```bash
+release=/tmp/control/versions/v0.34.0-r1
+renderer=/tmp/recipes-release-renderer
+pnpm --dir /tmp/control install --frozen-lockfile --ignore-scripts
+git clone --no-checkout /tmp/control "$renderer"
+git -C "$renderer" checkout --detach "$(node -p "require('$release/manifest.json').renderer")"
+pnpm --dir "$renderer" install --frozen-lockfile --ignore-scripts
+node recipes/tools/validate-ascend.mjs \
+  --renderer "$renderer" --release-dir "$release" --validate-source \
+  --base-ref codex/recipes/v0.34.0 --baseline-recipes /tmp/ascend-base/recipes \
+  --report /tmp/ascend-recipes/release.json
+```
+
+The checker resolves the Ascend branch through the Recipes catalog and
+requires the selected directory and renderer SHA to match. A GitHub PR's
+`GITHUB_BASE_REF` takes precedence and a conflicting `--base-ref` fails.
+Use the current revision directory after a promotion. An unknown branch,
+missing pin or `--override` fails the release check.
+
+With `--validate-source`, the official `validate-source.mjs` checks the
+candidate's schema, ownership and JSON API first. CI runs this step in the
+first job. The Ascend check then compares both trees with the same
+renderer, source configuration and lock. The report includes the revision,
+branch, renderer commit and digest of both the sources and lock files.
+Omitting `--baseline-recipes` runs a strict candidate check. Local validation
+sends no preview or publication request.
+
 ## Checks
 
 | Rule | Effective configuration checked |

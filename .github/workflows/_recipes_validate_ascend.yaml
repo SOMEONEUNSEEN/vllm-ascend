@@ -2,6 +2,16 @@ name: Validate Ascend recipes
 
 on:
   workflow_call:
+    inputs:
+      controller:
+        description: Exact Recipes commit used for the fork's first check
+        type: string
+      renderer:
+        description: Renderer commit pinned by the selected revision
+        type: string
+      revision:
+        description: Immutable recipe revision for a maintenance PR
+        type: string
 
 permissions:
   contents: read
@@ -9,9 +19,14 @@ permissions:
 jobs:
   validate:
     name: Validate
-    runs-on: linux-amd64-cpu-4-hk
+    runs-on: ${{ github.repository_owner == 'vllm-project' && 'linux-amd64-cpu-4-hk' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
+      - name: Require the fork's resolved validation inputs
+        if: >-
+          github.repository == 'SOMEONEUNSEEN/vllm-ascend' &&
+          (!inputs.controller || (github.base_ref != 'main' && (!inputs.renderer || !inputs.revision)))
+        run: exit 1
       - name: Check out the PR merge revision
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -29,11 +44,19 @@ jobs:
           path: baseline
           sparse-checkout: recipes
           persist-credentials: false
-      - name: Check out the official renderer
+      - name: Check out the release controller
+        if: inputs.revision
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          repository: vllm-project/recipes
-          ref: main
+          repository: SOMEONEUNSEEN/recipes
+          ref: ${{ inputs.controller }}
+          path: controller
+          persist-credentials: false
+      - name: Check out the renderer
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: ${{ inputs.controller && 'SOMEONEUNSEEN/recipes' || 'vllm-project/recipes' }}
+          ref: ${{ inputs.renderer || inputs.controller || 'main' }}
           path: renderer
           persist-credentials: false
       # Set up Node first so pnpm does not fall back to its standalone binary.
@@ -48,6 +71,10 @@ jobs:
       - name: Install renderer dependencies
         working-directory: renderer
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install release controller dependencies
+        if: inputs.revision
+        working-directory: controller
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Lint and test the checker
         run: |
           for file in source/recipes/tools/*.mjs; do node --check "$file"; done
@@ -56,9 +83,16 @@ jobs:
           node source/recipes/tools/test-ascend-integration.mjs --renderer renderer
       - name: Check Ascend configurations against the target branch
         id: check
+        env:
+          REVISION: ${{ inputs.revision }}
         run: |
+          target=()
+          if [ -n "$REVISION" ]; then
+            target=(--release-dir "$GITHUB_WORKSPACE/controller/versions/$REVISION")
+          fi
           node source/recipes/tools/validate-ascend.mjs \
             --renderer renderer \
+            "${target[@]}" \
             --recipes source/recipes \
             --baseline-recipes baseline/recipes \
             --report "$RUNNER_TEMP/ascend-recipes/report.json"
