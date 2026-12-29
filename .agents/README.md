@@ -19,6 +19,7 @@ Note: Please copy the skills directory `.agents/skills` to `.claude/skills` if y
     - [File layout](#file-layout-1)
     - [Getting started](#getting-started)
     - [Key guidelines](#key-guidelines)
+  - [Ascend Recipe PR Review Skill](#ascend-recipe-pr-review-skill)
 
 ## vLLM Ascend Model Adapter Skill
 
@@ -110,3 +111,10 @@ This skill guides an AI agent through the end-to-end release workflow:
   decision.
 - Scripts are idempotent and safe to re-run; checklist updates replace a section instead of
   appending duplicates.
+
+## Ascend Recipe PR Review Skill
+
+Use [review-ascend-recipe-pr](skills/review-ascend-recipe-pr/SKILL.md) with a PR URL or number
+to review Ascend recipe overlays and related changes in the Recipes renderer. It checks
+naming, RunBook content, generated commands, previews, CI and existing review threads.
+The review is read-only by default. Publishing comments requires explicit authorization.
